@@ -30,6 +30,10 @@ namespace mkfit {
           apply_material(pfe & PF_apply_material),
           copy_input_state_on_fail(pfe & PF_copy_input_state_on_fail),
           use_fit_b_field(pfe & PF_use_fit_b_field) {}
+
+    // Every member, so that a flag added later is compared too (tracker_info is the same in all the flag sets of
+    // a PropagationConfig, see PropagationConfig::apply_tracker_info()).
+    bool operator==(const PropagationFlags &) const = default;
   };
 
   // Choices of the final fit, MkBuilder::fit_tracks(), read by its own sequences (FinalFit.cc).

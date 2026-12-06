@@ -1679,10 +1679,7 @@ namespace mkfit {
     // inter-layer flags: only if they are those used here.
     const PropagationFlags &pf_chi2 = m_prop_config->finding_intra_layer_pflags;
     const PropagationFlags &pf_upd = m_prop_config->finding_inter_layer_pflags;
-    const bool keep_prop = Config::usePropToPlane && pf_chi2.use_param_b_field == pf_upd.use_param_b_field &&
-                           pf_chi2.apply_material == pf_upd.apply_material &&
-                           pf_chi2.copy_input_state_on_fail == pf_upd.copy_input_state_on_fail &&
-                           pf_chi2.use_fit_b_field == pf_upd.use_fit_b_field;
+    const bool keep_prop = Config::usePropToPlane && pf_chi2 == pf_upd;
 
     // The candidates' state at their last hit (iC); the error is already curvilinear (m_ErrCurv[iC]).
 
