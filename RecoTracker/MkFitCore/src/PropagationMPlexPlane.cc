@@ -123,6 +123,7 @@ namespace {
   // Transport Jacobian in curvilinear coordinates (q/p, lambda, phi, x_perp, y_perp) of a helix step of path
   // length s from inPar to outPar, in the field bFld [T] (Bz along z, the field the step was taken in).
   // sinPout, cosPout: the end state's phi trigonometry, for the caller's conversion to CCS.
+  // layerPosErrCurvKernel() below repeats rows 3 and 4; test/testLayerPosErrCurv.cc checks that the two agree.
   void errPropCurvFromPathL_impl(const MPlexLV& __restrict__ inPar,
                                  const MPlexQI& __restrict__ inChg,
                                  const MPlexQF& __restrict__ sinPin,
@@ -808,6 +809,7 @@ namespace mkfit {
     // (as in errPropCurvFromPathL_impl()) for the path s, the transported 2x2 position error, and its projection on
     // the layer surface (outErr rows 0-2); also the layer normal at the propagated point for the material step.
     // Written on raw arrays with scalars only, branch-free and flattened, so that it vectorizes.
+    // test/testLayerPosErrCurv.cc checks that its rows 3 and 4 agree with errPropCurvFromPathL_impl().
     // pathIn: transverse path length D (barrel) or target z (endcap).
     template <bool kBarrel>
     __attribute__((flatten)) void layerPosErrCurvKernel(const MPlex5S& __restrict__ inErr,

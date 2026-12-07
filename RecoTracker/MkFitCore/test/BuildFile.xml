@@ -1,0 +1,4 @@
+<bin name="testMkFitCoreLayerPosErrCurv" file="testLayerPosErrCurv.cc">
+  <use name="RecoTracker/MkFitCore"/>
+  <flags CXXFLAGS="-fopenmp-simd"/>
+</bin>
