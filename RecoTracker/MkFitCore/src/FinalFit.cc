@@ -1,5 +1,6 @@
 #include "FinalFit.h"
 #include "PlaneSteps.h"
+#include "marrow/hlt_curv_gen.h"
 
 #include "PropagationMPlex.h"
 
@@ -345,53 +346,19 @@ namespace mkfit::final_fit {
     // and 4), which the products below use directly.  The gain and the parameters are computed as in plane::update().
     // Row pointers are taken outside the lane loops: through the offset table of a symmetric Matriplex inside them,
     // the addresses are not affine and the loops do not vectorise.
+    // The Kalman update with the covariance in Joseph form, (I - K H) C (I - K H)^T + K V K^T: marrow's generated
+    // plane_update_joseph (marrow/hlt_curv_gen.h, from marrow's desc/plane_steps.h).
     void update_joseph(const LocalPred& L, const LocalMeas& M, const Residual& R, LocalUpd& U) {
-      constexpr int D = 5;
-      const MPlex5S& predErr = L.err;
-      // K, K V and (I - K H) C, in the Matriplex layout [row][column][lane] as plain arrays: GCC vectorises the lane
-      // loops over these, not over Matriplex accessors in the same loop nests
-      float gain[D][2][NN], gainV[D][2][NN], fwdTerm[D][D][NN];
-      const float* sInv00 = &R.s_inv.constAt(0, 0, 0);
-      const float* sInv01 = &R.s_inv.constAt(0, 0, 1);
-      const float* sInv11 = &R.s_inv.constAt(0, 1, 1);
-      const float* hitV00 = &M.err.constAt(0, 0, 0);
-      const float* hitV01 = &M.err.constAt(0, 0, 1);
-      const float* hitV11 = &M.err.constAt(0, 1, 1);
-      const float* res0 = &R.r.constAt(0, 0, 0);
-      const float* res1 = &R.r.constAt(0, 1, 0);
-      for (int i = 0; i < D; ++i) {
-        const float* cI3 = &predErr.constAt(0, i, 3);
-        const float* cI4 = &predErr.constAt(0, i, 4);
-        const float* parI = &L.lp.constAt(0, i, 0);
-        float* updParI = &U.lp.At(0, i, 0);
+      const float* __restrict__ LP = L.lp.fArray;
+      const float* __restrict__ CL = L.err.fArray;
+      const float* __restrict__ RR = R.r.fArray;
+      const float* __restrict__ SI = R.s_inv.fArray;
+      const float* __restrict__ V = M.err.fArray;
+      float* __restrict__ LPU = U.lp.fArray;
+      float* __restrict__ CU = U.err.fArray;
 #pragma omp simd
-        for (int n = 0; n < NN; ++n) {
-          gain[i][0][n] = sInv00[n] * cI3[n] + sInv01[n] * cI4[n];
-          gain[i][1][n] = sInv01[n] * cI3[n] + sInv11[n] * cI4[n];
-          updParI[n] = parI[n] + gain[i][0][n] * res0[n] + gain[i][1][n] * res1[n];
-          gainV[i][0][n] = gain[i][0][n] * hitV00[n] + gain[i][1][n] * hitV01[n];
-          gainV[i][1][n] = gain[i][0][n] * hitV01[n] + gain[i][1][n] * hitV11[n];
-        }
-      }
-      for (int j = 0; j < D; ++j) {
-        const float* c3J = &predErr.constAt(0, 3, j);
-        const float* c4J = &predErr.constAt(0, 4, j);
-        for (int i = 0; i < D; ++i) {
-          const float* cIJ = &predErr.constAt(0, i, j);
-#pragma omp simd
-          for (int n = 0; n < NN; ++n)
-            fwdTerm[i][j][n] = cIJ[n] - gain[i][0][n] * c3J[n] - gain[i][1][n] * c4J[n];
-        }
-      }
-      // C' = (I - K H) C (I - K H)^T + K V K^T
-      for (int i = 0; i < D; ++i)
-        for (int j = 0; j <= i; ++j) {
-          float* updErrIJ = &U.err.At(0, i, j);
-#pragma omp simd
-          for (int n = 0; n < NN; ++n)
-            updErrIJ[n] = fwdTerm[i][j][n] - fwdTerm[i][3][n] * gain[j][0][n] - fwdTerm[i][4][n] * gain[j][1][n] +
-                          gainV[i][0][n] * gain[j][0][n] + gainV[i][1][n] * gain[j][1][n];
-        }
+      for (int n = 0; n < NN; ++n)
+        marrow::gen::plane_update_joseph<float>(LP + n, CL + n, RR + n, SI + n, V + n, LPU + n, CU + n, NN);
     }
 
     // The Kalman update of the predicted state (psErr, psPar) with the hits, and its chi2.

@@ -8,6 +8,7 @@
 // own implementation (std:: or the device's for float/double, a graph node for trace::Sym).
 
 #include <cmath>
+#include <type_traits>
 
 #if defined(__CUDACC__) || defined(__HIPCC__)
 #define LX_HD __host__ __device__
@@ -20,6 +21,17 @@
 #endif
 
 #define LX_INLINE LX_HD __attribute__((always_inline)) inline
+// For the lambdas the lane loops call: inlined into the loop, with no out-of-line copy for gcc's basic-block (SLP)
+// vectoriser to work on (gcc 14.3 crashes there, in vectorizable_simd_clone_call, on the whole step's body).
+#define LX_LAMBDA_INLINE __attribute__((always_inline))
+
+// log and atan2 in float on the CPU: vdt's inline versions, as MkFitCore computes the same quantities (the material's
+// logarithms, the updated phi and theta). glibc's (2.28) are scalar under -ffinite-math-only (__logf_finite,
+// __atan2f_finite), and atan2f inside the generated lane loop crashes gcc 14.3's vectoriser.
+#if !defined(LX_DEVICE)
+#include <vdt/atan2.h>
+#include <vdt/log.h>
+#endif
 
 namespace lx {
 
@@ -40,9 +52,28 @@ namespace lx {
     return cos(x);
   }
   template <class T>
+  LX_INLINE T log(T x) {
+#if !defined(LX_DEVICE)
+    if constexpr (std::is_same_v<T, float>)
+      return vdt::fast_logf(x);
+    else
+#endif
+    {
+      using std::log;
+      return log(x);
+    }
+  }
+  template <class T>
   LX_INLINE T atan2(T y, T x) {
-    using std::atan2;
-    return atan2(y, x);
+#if !defined(LX_DEVICE)
+    if constexpr (std::is_same_v<T, float>)
+      return vdt::fast_atan2f(y, x);
+    else
+#endif
+    {
+      using std::atan2;
+      return atan2(y, x);
+    }
   }
   template <class T>
   LX_INLINE T abs(T x) {
@@ -53,6 +84,15 @@ namespace lx {
   LX_INLINE T copysign(T x, T y) {
     using std::copysign;
     return copysign(x, y);
+  }
+
+  // 1 / (a c - b^2), the inverse determinant of a symmetric 2x2 matrix, with the determinant in double as Matriplex's
+  // CramerInverterSym<T, 2> computes it (the products of two floats are exact in double), and the quotient in double
+  // rounded once.
+  template <class T>
+  LX_INLINE T inv_det2(T a, T b, T c) {
+    const double det = (double)a * (double)c - (double)b * (double)b;
+    return (T)(1.0 / det);
   }
 
   // Branch-free choices. For float and double these are plain comparisons and ternaries, which the lane loop turns into
@@ -93,6 +133,11 @@ namespace lx {
 #endif
   template <class T>
   LX_INLINE T cut(const char*, T v) {
+    return v;
+  }
+  // input() names a value a generator may take as an input rather than compute (tracer.h); a no-op on numbers
+  template <class T>
+  LX_INLINE T input(const char*, T v) {
     return v;
   }
 

@@ -4,6 +4,7 @@
 #include "RecoTracker/MkFitCore/interface/TrackerInfo.h"
 
 #include "PropagationMPlex.h"
+#include "marrow/hlt_curv_gen.h"
 
 #include <vdt/log.h>
 #include <vdt/sincos.h>
@@ -371,6 +372,8 @@ namespace mkfit {
 
   // Material effects on a curvilinear error, computed in curvilinear coordinates: multiple scattering adds to
   // lambda and phi only (q/p unchanged), the energy-loss straggling adds var(p)/p^4 to (q/p)^2.
+  // For a curvilinear covariance: marrow's generated plane_material (marrow/hlt_curv_gen.h, from marrow's
+  // desc/plane_steps.h), the curvilinear branch of applyMaterialEffects_impl() with Config::usePtMultScat false.
   void applyMaterialEffects(const MPlexQF& hitsRl,
                             const MPlexQF& hitsXi,
                             const MPlexQF& propSign,
@@ -379,7 +382,36 @@ namespace mkfit {
                             MPlexLV& outPar,
                             const int N_proc,
                             const float* msRefP) {
-    applyMaterialEffects_impl(hitsRl, hitsXi, propSign, plNrm, outErr, outPar, N_proc, msRefP);
+    if (Config::usePtMultScat) {
+      applyMaterialEffects_impl(hitsRl, hitsXi, propSign, plNrm, outErr, outPar, N_proc, msRefP);
+      return;
+    }
+    const float* __restrict__ RL = hitsRl.fArray;
+    const float* __restrict__ XI = hitsXi.fArray;
+    const float* __restrict__ PS = propSign.fArray;
+    const float* __restrict__ NV = plNrm.fArray;
+    float* __restrict__ P = outPar.fArray;
+    float* __restrict__ E = outErr.fArray;
+    float ipt[NN], c[3 * NN];
+#pragma omp simd
+    for (int n = 0; n < NN; ++n)
+      marrow::gen::plane_material<float>(P + n,
+                                         E + n,
+                                         NV + n,
+                                         n < N_proc ? RL[n] : 0.f,  // no material on the lanes beyond N_proc
+                                         XI[n],
+                                         PS[n],
+                                         msRefP ? msRefP[n] : 0.f,
+                                         ipt + n,
+                                         c + n,
+                                         NN);
+#pragma omp simd
+    for (int n = 0; n < NN; ++n) {
+      P[3 * NN + n] = ipt[n];
+      E[0 * NN + n] = c[0 * NN + n];  // (0,0), (1,1), (2,2) of the packed 5x5
+      E[2 * NN + n] = c[1 * NN + n];
+      E[5 * NN + n] = c[2 * NN + n];
+    }
   }
 
 }  // namespace mkfit

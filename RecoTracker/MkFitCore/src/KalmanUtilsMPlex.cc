@@ -1,6 +1,7 @@
 #include "KalmanUtilsMPlex.h"
 #include "PropagationMPlex.h"
 #include "PlaneSteps.h"
+#include "marrow/hlt_curv_gen.h"
 
 //#define DEBUG
 #include "Debug.h"
@@ -1571,13 +1572,39 @@ namespace mkfit {
       to_local_impl(pred, psErr, pl, plDir, bFld, L);
     }
 
+    // For a curvilinear covariance: marrow's generated plane_to_local (marrow/hlt_curv_gen.h, from marrow's
+    // desc/plane_steps.h), the same quantities as to_local_impl().
     void to_local(const TrackRef& pred,
                   const MPlex5S& psErr,
                   const PlaneRef& pl,
                   const MPlexHV& plDir,
                   const MPlexQF& bFld,
                   LocalPred& L) {
-      to_local_impl(pred, psErr, pl, plDir, bFld, L);
+      const float* __restrict__ P = pred.par.fArray;
+      const int* __restrict__ Q = pred.chg.fArray;
+      const float* __restrict__ E = psErr.fArray;
+      const float* __restrict__ PNT = pl.pnt.fArray;
+      const float* __restrict__ NRM = pl.nrm.fArray;
+      const float* __restrict__ DIR = plDir.fArray;
+      const float* __restrict__ BF = bFld.fArray;
+      float pzs[NN];
+#pragma omp simd
+      for (int n = 0; n < NN; ++n)
+        marrow::gen::plane_to_local<float>(P + n,
+                                           E + n,
+                                           PNT + n,
+                                           NRM + n,
+                                           DIR + n,
+                                           (float)Q[n],
+                                           BF[n],
+                                           L.rot.fArray + n,
+                                           L.xlo.fArray + n,
+                                           L.lp.fArray + n,
+                                           pzs + n,
+                                           L.err.fArray + n,
+                                           NN);
+      for (int n = 0; n < NN; ++n)
+        L.pz_sign(n, 0, 0) = pzs[n] > 0.f ? 1 : -1;
     }
 
     // The measurement (msPar, msErr) in the local frame of the plane.
@@ -1685,38 +1712,18 @@ namespace mkfit {
       Chi2Similarity(R.r, accErr_loc, out);
     }
 
-    // Kalman gain and the updated local state.
+    // Kalman gain and the updated local state, the covariance in the standard form (I - K H) C: marrow's generated
+    // plane_update (marrow/hlt_curv_gen.h, from marrow's desc/plane_steps.h).
     void update(const LocalPred& L, const Residual& R, LocalUpd& U) {
-      const MPlex5V& lp = L.lp;
-      const MPlex5S& psErrLoc = L.err;
-      const MPlex2V& res_loc = R.r;
-      const MPlex2S& resErr_loc = R.s_inv;
-      MPlex5V& lp_upd = U.lp;
-      MPlex5S& psErrLoc_upd = U.err;
-
-      MPlex52 K;  // kalman gain
+      const float* __restrict__ LP = L.lp.fArray;
+      const float* __restrict__ CL = L.err.fArray;
+      const float* __restrict__ RR = R.r.fArray;
+      const float* __restrict__ SI = R.s_inv.fArray;
+      float* __restrict__ LPU = U.lp.fArray;
+      float* __restrict__ CU = U.err.fArray;
 #pragma omp simd
-      for (int n = 0; n < NN; ++n) {
-#pragma GCC unroll 5
-        for (int j = 0; j < 5; ++j) {
-          K(n, j, 0) = resErr_loc(n, 0, 0) * psErrLoc(n, j, 3) + resErr_loc(n, 0, 1) * psErrLoc(n, j, 4);
-          K(n, j, 1) = resErr_loc(n, 0, 1) * psErrLoc(n, j, 3) + resErr_loc(n, 1, 1) * psErrLoc(n, j, 4);
-        }
-      }
-
-      MultResidualsAdd(K, lp, res_loc, lp_upd);
-
-      MPlex55 ImKH(0.f);
-#pragma omp simd
-      for (int n = 0; n < NN; ++n) {
-#pragma GCC unroll 5
-        for (int j = 0; j < 5; ++j) {
-          ImKH(n, j, j) = 1.f;
-          ImKH(n, j, 3) -= K(n, j, 0);
-          ImKH(n, j, 4) -= K(n, j, 1);
-        }
-      }
-      PsErrLocUpd(ImKH, psErrLoc, psErrLoc_upd);
+      for (int n = 0; n < NN; ++n)
+        marrow::gen::plane_update<float>(LP + n, CL + n, RR + n, SI + n, LPU + n, CU + n, NN);
     }
 
     // The updated state back in global coordinates (CCS): parameters and covariance.
@@ -1893,6 +1900,8 @@ namespace mkfit {
       to_global_impl(U, L, pl, inChg, bFld, outPar, outErr);
     }
 
+    // For a curvilinear covariance: marrow's generated plane_to_global (marrow/hlt_curv_gen.h, from marrow's
+    // desc/plane_steps.h), the same quantities as to_global_impl(), 1/pT negative where the update flipped q/p.
     void to_global(const LocalUpd& U,
                    const LocalPred& L,
                    const PlaneRef& pl,
@@ -1900,7 +1909,19 @@ namespace mkfit {
                    const MPlexQF& bFld,
                    MPlexLV& outPar,
                    MPlex5S& outErr) {
-      to_global_impl(U, L, pl, inChg, bFld, outPar, outErr);
+      const float* __restrict__ LPU = U.lp.fArray;
+      const float* __restrict__ CU = U.err.fArray;
+      const float* __restrict__ LP = L.lp.fArray;
+      const float* __restrict__ ROT = L.rot.fArray;
+      const float* __restrict__ PNT = pl.pnt.fArray;
+      const int* __restrict__ PZS = L.pz_sign.fArray;
+      const float* __restrict__ BF = bFld.fArray;
+      float* __restrict__ OP = outPar.fArray;
+      float* __restrict__ OE = outErr.fArray;
+#pragma omp simd
+      for (int n = 0; n < NN; ++n)
+        marrow::gen::plane_to_global<float>(
+            LPU + n, CU + n, LP + n, ROT + n, PNT + n, (float)PZS[n], BF[n], OP + n, OE + n, NN);
     }
 
   }  // namespace plane
