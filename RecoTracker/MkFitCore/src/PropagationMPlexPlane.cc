@@ -767,9 +767,30 @@ namespace mkfit {
       StartTrig t;
       start_trig(in, t);
       PathSolve p;
-      path_solve(in, t, pl, f, p);
-      drift(in, t, f, p.s, outPar);
-      jacobian(in, t, outPar, f, p.s, errorProp);
+      if constexpr (std::is_same_v<ErrT, MPlex5S>) {
+        // The curvilinear covariance: path, drift and Jacobian from marrow's generated plane_prop_building
+        // (marrow/hlt_curv_gen.h, from marrow's desc/hlt_steps.h), in the field at the start as path_solve(), drift()
+        // and jacobian() take it.
+        static_assert(Config::nSStepsInProp2Plane == 2, "marrow's plane step makes one refinement");
+        const float* __restrict__ P = inPar.fArray;
+        const int* __restrict__ Q = inChg.fArray;
+        const float* __restrict__ PNT = plPnt.fArray;
+        const float* __restrict__ NRM = plNrm.fArray;
+        const float* __restrict__ B = f.b.fArray;
+        const float *__restrict__ SP = t.sinP.fArray, *__restrict__ CP = t.cosP.fArray;
+        const float *__restrict__ ST = t.sinT.fArray, *__restrict__ CT = t.cosT.fArray;
+        float* __restrict__ OP = outPar.fArray;
+        float* __restrict__ S = p.s.fArray;
+        float* __restrict__ J = errorProp.fArray;
+#pragma omp simd
+        for (int n = 0; n < NN; ++n)
+          marrow::gen::plane_prop_building<float>(
+              P + n, PNT + n, NRM + n, (float)Q[n], B[n], SP[n], CP[n], ST[n], CT[n], OP + n, S + n, J + n, NN);
+      } else {
+        path_solve(in, t, pl, f, p);
+        drift(in, t, f, p.s, outPar);
+        jacobian(in, t, outPar, f, p.s, errorProp);
+      }
 
 #ifdef DEBUG
       for (int n = 0; n < N_proc; ++n) {

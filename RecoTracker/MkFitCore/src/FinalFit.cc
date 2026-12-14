@@ -227,6 +227,26 @@ namespace mkfit::final_fit {
     // step, half of it as a kick at the start, the helix step from the kicked state, the other half at the end.
     // The Jacobian is that of the helix step: it describes the transport, not the correction, which is a
     // first-order effect on the weighting and not on the mean.
+    // The lane loop of marrow's plane_prop_final_fit, flattened: every call inlined (vdt's atan2 and log among
+    // them), so that the loop vectorises.
+    __attribute__((flatten)) void plane_prop_final_fit_lanes(const float* __restrict__ P,
+                                                             const int* __restrict__ Q,
+                                                             const float* __restrict__ PNT,
+                                                             const float* __restrict__ NRM,
+                                                             const float* __restrict__ B,
+                                                             const float fb0,
+                                                             const float fb1,
+                                                             const float fc1,
+                                                             const float fa,
+                                                             float* __restrict__ OP,
+                                                             float* __restrict__ S,
+                                                             float* __restrict__ JJ) {
+#pragma omp simd
+      for (int n = 0; n < NN; ++n)
+        marrow::gen::plane_prop_final_fit<float>(
+            P + n, PNT + n, NRM + n, (float)Q[n], B[n], fb0, fb1, fc1, fa, OP + n, S + n, JJ + n, NN);
+    }
+
     template <class JacT>
     void step_to_plane(const TrackRef& in,
                        const PlaneRef& pl,
@@ -235,6 +255,30 @@ namespace mkfit::final_fit {
                        MPlexLV& outPar,
                        MPlexQF& s,
                        JacT* J) {
+      // The curvilinear Jacobian with HLT's field model (the field at the start and at the chord midpoint, the
+      // radial correction): the whole step from marrow's generated plane_prop_final_fit (marrow/hlt_curv_gen.h, from
+      // marrow's desc/hlt_steps.h), the field at the start from field_at_start() as below.
+      if constexpr (std::is_same_v<JacT, MPlex55>) {
+        if (J && pflags.use_param_b_field && pflags.use_fit_b_field && ffflags.radial_field_corr &&
+            ffflags.b_field_at_mid) {
+          static_assert(Config::nSStepsInProp2Plane == 2, "marrow's plane step makes one refinement");
+          FieldAt f;
+          field_at_start(in, pflags, f);
+          plane_prop_final_fit_lanes(in.par.fArray,
+                                     in.chg.fArray,
+                                     pl.pnt.fArray,
+                                     pl.nrm.fArray,
+                                     f.b.fArray,
+                                     Config::mag_fit_b0,
+                                     Config::mag_fit_b1,
+                                     Config::mag_fit_c1,
+                                     Config::mag_fit_a,
+                                     outPar.fArray,
+                                     s.fArray,
+                                     J->fArray);
+          return;
+        }
+      }
       if (pflags.use_param_b_field && pflags.use_fit_b_field && ffflags.radial_field_corr) {
         MPlexLV par0{0.0f};
         MPlexQF s0{0.0f};
