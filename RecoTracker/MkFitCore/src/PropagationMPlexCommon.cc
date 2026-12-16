@@ -372,6 +372,24 @@ namespace mkfit {
 
   // Material effects on a curvilinear error, computed in curvilinear coordinates: multiple scattering adds to
   // lambda and phi only (q/p unchanged), the energy-loss straggling adds var(p)/p^4 to (q/p)^2.
+  namespace {
+    // The lane loop of marrow's plane_material, flattened: every call inlined (vdt's log among them), so that the
+    // loop vectorises. Without it gcc calls vdt::fast_logf and sincosf per lane and the loop stays mostly scalar.
+    __attribute__((flatten)) void plane_material_lanes(const float* __restrict__ P,
+                                                       const float* __restrict__ E,
+                                                       const float* __restrict__ NV,
+                                                       const float* __restrict__ RL,
+                                                       const float* __restrict__ XI,
+                                                       const float* __restrict__ PS,
+                                                       const float* __restrict__ MS,
+                                                       float* __restrict__ ipt,
+                                                       float* __restrict__ c) {
+#pragma omp simd
+      for (int n = 0; n < NN; ++n)
+        marrow::gen::plane_material<float>(P + n, E + n, NV + n, RL[n], XI[n], PS[n], MS[n], ipt + n, c + n, NN);
+    }
+  }  // namespace
+
   // For a curvilinear covariance: marrow's generated plane_material (marrow/hlt_curv_gen.h, from marrow's
   // desc/plane_steps.h), the curvilinear branch of applyMaterialEffects_impl() with Config::usePtMultScat false.
   void applyMaterialEffects(const MPlexQF& hitsRl,
@@ -392,19 +410,12 @@ namespace mkfit {
     const float* __restrict__ NV = plNrm.fArray;
     float* __restrict__ P = outPar.fArray;
     float* __restrict__ E = outErr.fArray;
-    float ipt[NN], c[3 * NN];
-#pragma omp simd
-    for (int n = 0; n < NN; ++n)
-      marrow::gen::plane_material<float>(P + n,
-                                         E + n,
-                                         NV + n,
-                                         n < N_proc ? RL[n] : 0.f,  // no material on the lanes beyond N_proc
-                                         XI[n],
-                                         PS[n],
-                                         msRefP ? msRefP[n] : 0.f,
-                                         ipt + n,
-                                         c + n,
-                                         NN);
+    float ipt[NN], c[3 * NN], rl[NN], ms[NN];
+    for (int n = 0; n < NN; ++n) {
+      rl[n] = n < N_proc ? RL[n] : 0.f;  // no material on the lanes beyond N_proc
+      ms[n] = msRefP ? msRefP[n] : 0.f;
+    }
+    plane_material_lanes(P, E, NV, rl, XI, PS, ms, ipt, c);
 #pragma omp simd
     for (int n = 0; n < NN; ++n) {
       P[3 * NN + n] = ipt[n];
