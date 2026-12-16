@@ -1574,12 +1574,12 @@ namespace mkfit {
 
     // For a curvilinear covariance: marrow's generated plane_to_local (marrow/hlt_curv_gen.h, from marrow's
     // desc/plane_steps.h), the same quantities as to_local_impl().
-    void to_local(const TrackRef& pred,
-                  const MPlex5S& psErr,
-                  const PlaneRef& pl,
-                  const MPlexHV& plDir,
-                  const MPlexQF& bFld,
-                  LocalPred& L) {
+    __attribute__((flatten)) void to_local(const TrackRef& pred,
+                                           const MPlex5S& psErr,
+                                           const PlaneRef& pl,
+                                           const MPlexHV& plDir,
+                                           const MPlexQF& bFld,
+                                           LocalPred& L) {
       const float* __restrict__ P = pred.par.fArray;
       const int* __restrict__ Q = pred.chg.fArray;
       const float* __restrict__ E = psErr.fArray;

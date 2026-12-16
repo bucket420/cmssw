@@ -601,7 +601,7 @@ namespace mkfit::plane {
   // map composed with the end-plane constraint, as a function of 1/pT, phi, theta, q, the field the step was taken in
   // and the path length, with the start state's sin and cos of phi and theta from start_trig(); rows 0 and 1 are the
   // identity.
-  void jacobian(
+  __attribute__((flatten)) void jacobian(
       const TrackRef& in, const StartTrig& t, const MPlexLV& outPar, const FieldAt& f, const MPlexQF& s, MPlex55& J) {
     const MPlexLV& par = in.par;
     const MPlexQI& chg = in.chg;
@@ -739,6 +739,26 @@ namespace mkfit {
     template <class ErrT>
     using PlaneJacFor = std::conditional_t<std::is_same_v<ErrT, MPlex5S>, MPlex55, MPlexLL>;
 
+    // The lane loop of marrow's plane_prop_building, flattened: every call inlined (vdt's sin, cos and atan2 among
+    // them), so that the loop vectorises.
+    __attribute__((flatten)) void plane_prop_building_lanes(const float* __restrict__ P,
+                                                            const int* __restrict__ Q,
+                                                            const float* __restrict__ PNT,
+                                                            const float* __restrict__ NRM,
+                                                            const float* __restrict__ B,
+                                                            const float* __restrict__ SP,
+                                                            const float* __restrict__ CP,
+                                                            const float* __restrict__ ST,
+                                                            const float* __restrict__ CT,
+                                                            float* __restrict__ OP,
+                                                            float* __restrict__ S,
+                                                            float* __restrict__ J) {
+#pragma omp simd
+      for (int n = 0; n < NN; ++n)
+        marrow::gen::plane_prop_building<float>(
+            P + n, PNT + n, NRM + n, (float)Q[n], B[n], SP[n], CP[n], ST[n], CT[n], OP + n, S + n, J + n, NN);
+    }
+
     template <class ErrT>
     void propagateHelixToPlane_impl(const ErrT& inErr,
                                     const MPlexLV& inPar,
@@ -782,10 +802,7 @@ namespace mkfit {
         float* __restrict__ OP = outPar.fArray;
         float* __restrict__ S = p.s.fArray;
         float* __restrict__ J = errorProp.fArray;
-#pragma omp simd
-        for (int n = 0; n < NN; ++n)
-          marrow::gen::plane_prop_building<float>(
-              P + n, PNT + n, NRM + n, (float)Q[n], B[n], SP[n], CP[n], ST[n], CT[n], OP + n, S + n, J + n, NN);
+        plane_prop_building_lanes(P, Q, PNT, NRM, B, SP, CP, ST, CT, OP, S, J);
       } else {
         path_solve(in, t, pl, f, p);
         drift(in, t, f, p.s, outPar);

@@ -28,9 +28,14 @@
 // log and atan2 in float on the CPU: vdt's inline versions, as MkFitCore computes the same quantities (the material's
 // logarithms, the updated phi and theta). glibc's (2.28) are scalar under -ffinite-math-only (__logf_finite,
 // __atan2f_finite), and atan2f inside the generated lane loop crashes gcc 14.3's vectoriser.
+// sin and cos in float on the CPU: vdt's too, as MkFitCore's own fast_sincos. glibc's vector sinf/cosf (libmvec) are
+// out-of-line calls with a full range reduction: in the clone engine's building they cost 1.1 ms per ttbar event more
+// than vdt's. The lane loops that call them are flattened, so that vdt's functions are inlined and vectorise.
 #if !defined(LX_DEVICE)
 #include <vdt/atan2.h>
+#include <vdt/cos.h>
 #include <vdt/log.h>
+#include <vdt/sin.h>
 #endif
 
 namespace lx {
@@ -43,13 +48,27 @@ namespace lx {
   }
   template <class T>
   LX_INLINE T sin(T x) {
-    using std::sin;
-    return sin(x);
+#if !defined(LX_DEVICE)
+    if constexpr (std::is_same_v<T, float>)
+      return vdt::fast_sinf(x);
+    else
+#endif
+    {
+      using std::sin;
+      return sin(x);
+    }
   }
   template <class T>
   LX_INLINE T cos(T x) {
-    using std::cos;
-    return cos(x);
+#if !defined(LX_DEVICE)
+    if constexpr (std::is_same_v<T, float>)
+      return vdt::fast_cosf(x);
+    else
+#endif
+    {
+      using std::cos;
+      return cos(x);
+    }
   }
   template <class T>
   LX_INLINE T log(T x) {
